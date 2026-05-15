@@ -1,0 +1,336 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Cinematic Journey | Editorial Style</title>
+    
+    <link href="https://unpkg.com/maplibre-gl@3.6.2/dist/maplibre-gl.css" rel="stylesheet" />
+    <script src="https://unpkg.com/maplibre-gl@3.6.2/dist/maplibre-gl.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@turf/turf@6.5.0/turf.min.js"></script>
+
+    <style>
+        /* --- 基礎設定 & 精品雜誌字體 --- */
+        @import url('https://fonts.googleapis.com/css2?family=Montserrat:wght@300;600;800&family=Playfair+Display:ital,wght@0,700;1,600&display=swap');
+        
+        body, html {
+            margin: 0; padding: 0; width: 100%; height: 100%;
+            font-family: 'Montserrat', sans-serif;
+            overflow: hidden; background-color: #050302; /* 偏暖的極深棕黑底色 */
+            color: #fff; user-select: none;
+        }
+
+        #map { width: 100%; height: 100%; position: absolute; z-index: 1; }
+
+        /* --- 1. 電影級調色：高級香檳暖調 --- */
+        .maplibregl-canvas {
+            filter: contrast(1.2) saturate(1.1) sepia(0.3) hue-rotate(-5deg) brightness(0.9);
+            transition: filter 2s ease;
+        }
+
+        /* --- 柔和的暗角與光斑 --- */
+        .cinematic-overlay {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            box-shadow: inset 0 0 250px rgba(0, 0, 0, 0.9);
+            background: radial-gradient(circle at 50% 30%, rgba(255, 170, 0, 0.03) 0%, transparent 60%);
+            pointer-events: none; z-index: 5;
+        }
+
+        /* --- 2. 雜誌感時尚排版 (Editorial Layout) --- */
+        #editorial-panel {
+            position: absolute; bottom: 80px; left: 60px; z-index: 10;
+            pointer-events: none;
+            transition: opacity 0.8s ease, transform 0.8s ease;
+        }
+
+        .ed-subtitle {
+            font-size: 0.85rem; font-weight: 600; letter-spacing: 6px;
+            color: #ffaa00; text-transform: uppercase;
+            margin-bottom: 8px; opacity: 0.9;
+        }
+
+        .ed-title {
+            font-family: 'Playfair Display', serif;
+            font-size: 4.5rem; font-weight: 700; line-height: 1.1;
+            color: #fff; margin: 0;
+            text-shadow: 0 10px 30px rgba(0, 0, 0, 0.8);
+        }
+
+        .ed-desc {
+            font-size: 0.9rem; font-weight: 300; letter-spacing: 2px;
+            color: rgba(255, 255, 255, 0.6); margin-top: 15px;
+            text-transform: uppercase;
+        }
+
+        /* 文字切換的淡入淡出效果 */
+        .fade-out { opacity: 0 !important; transform: translateY(10px); }
+
+        /* --- 脈衝標記點 --- */
+        .pulse-marker-container { display: flex; align-items: center; gap: 12px; pointer-events: none; }
+        .pulse-dot {
+            width: 6px; height: 6px; border-radius: 50%;
+            position: relative; background: #fff; box-shadow: 0 0 15px currentColor;
+        }
+        .pulse-dot::before {
+            content: ''; position: absolute; top: -8px; left: -8px; right: -8px; bottom: -8px;
+            border-radius: 50%; border: 1px solid currentColor;
+            animation: pulse-ring 2.5s cubic-bezier(0.215, 0.61, 0.355, 1) infinite;
+        }
+        .marker-label {
+            font-family: 'Montserrat', sans-serif; font-size: 0.75rem; letter-spacing: 2px; font-weight: 600;
+            color: #fff; text-shadow: 0 2px 10px rgba(0,0,0,0.8); text-transform: uppercase;
+        }
+
+        @keyframes pulse-ring {
+            0% { transform: scale(0.3); opacity: 1; }
+            100% { transform: scale(3.5); opacity: 0; }
+        }
+
+        .maplibregl-ctrl-bottom-left { display: none; }
+    </style>
+</head>
+<body>
+
+    <div id="map"></div>
+    <div class="cinematic-overlay"></div>
+
+    <!-- 雜誌感時尚大標排版 -->
+    <div id="editorial-panel" class="fade-out">
+        <div class="ed-subtitle" id="ed-subtitle">CHAPTER I</div>
+        <h1 class="ed-title" id="ed-title">TAIWAN</h1>
+        <div class="ed-desc" id="ed-desc">DEPARTURE</div>
+    </div>
+
+    <script>
+        // === 1. 核心參數與配色 (香檳金 & 日落橘) ===
+        const LOCATIONS = {
+            KHH: [120.3508, 22.5717], 
+            HKG: [113.9145, 22.3080], 
+            NAN: [113.6067, 22.7615]  
+        };
+
+        const THEMES = {
+            FLIGHT: { color: '#ffaa00', subtitle: 'CHAPTER I', desc: 'EN ROUTE TO HONG KONG' },
+            SHIP:   { color: '#ff5533', subtitle: 'CHAPTER II', desc: 'CROSSING THE BAY' } 
+        };
+
+        const ui = {
+            panel: document.getElementById('editorial-panel'),
+            title: document.getElementById('ed-title'),
+            subtitle: document.getElementById('ed-subtitle'),
+            desc: document.getElementById('ed-desc')
+        };
+
+        // UI 文字優雅切換動畫
+        async function updateEditorial(title, subtitle, desc) {
+            ui.panel.classList.add('fade-out');
+            await waitAsync(800);
+            ui.title.innerText = title;
+            ui.subtitle.innerText = subtitle;
+            ui.desc.innerText = desc;
+            ui.panel.classList.remove('fade-out');
+        }
+
+        const map = new maplibregl.Map({
+            container: 'map',
+            style: 'https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json',
+            center: LOCATIONS.KHH,
+            zoom: 5.5,
+            pitch: 60,
+            bearing: -20,
+            attributionControl: false
+        });
+
+        let routeGeoJSON = { type: 'FeatureCollection', features: [] };
+        let pointGeoJSON = { 
+            type: 'FeatureCollection', 
+            features: [{ 
+                type: 'Feature', 
+                properties: { color: '#ffffff', bearing: 0 },
+                geometry: { type: 'Point', coordinates: LOCATIONS.KHH } 
+            }] 
+        };
+        
+        let animationReq;
+        let ambientReq;
+
+        // 飛機圖標的 SVG Base64 (機頭朝上，符合 Mapbox 的 0 度)
+        const planeSVG = `data:image/svg+xml;charset=utf-8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%24%2024%22%20width%3D%2248%22%20height%3D%2248%22%3E%3Cpath%20fill%3D%22%23ffffff%22%20d%3D%22M21%2C16V14L13%2C9V3.5A1.5%2C1.5%200%200%2C0%2011.5%2C2A1.5%2C1.5%200%200%2C0%2010%2C3.5V9L2%2C14V16L10%2C13.5V19L8%2C20.5V22L11.5%2C21L15%2C22V20.5L13%2C19V13.5L21%2C16Z%22%2F%3E%3C%2Fsvg%3E`;
+
+        // === 2. 地圖初始化 ===
+        map.on('load', () => {
+            // 載入飛機向量圖標
+            const planeImg = new Image();
+            planeImg.src = planeSVG;
+            planeImg.onload = () => { map.addImage('plane-icon', planeImg); };
+
+            addMinimalMarker(LOCATIONS.KHH, 'KHH', THEMES.FLIGHT.color);
+            addMinimalMarker(LOCATIONS.HKG, 'HKG', THEMES.FLIGHT.color);
+            addMinimalMarker(LOCATIONS.NAN, 'NAN', THEMES.SHIP.color);
+
+            map.addSource('route-source', { type: 'geojson', data: routeGeoJSON });
+            map.addSource('point-source', { type: 'geojson', data: pointGeoJSON });
+
+            // 特效層 1: 香檳金光暈
+            map.addLayer({
+                id: 'route-glow', type: 'line', source: 'route-source',
+                layout: { 'line-join': 'round', 'line-cap': 'round' },
+                paint: {
+                    'line-color': ['get', 'color'],
+                    'line-width': 12, 'line-blur': 10, 'line-opacity': 0.35
+                }
+            });
+
+            // 特效層 2: 質感虛線層
+            map.addLayer({
+                id: 'route-dash', type: 'line', source: 'route-source',
+                layout: { 'line-join': 'round', 'line-cap': 'round' },
+                paint: {
+                    'line-color': ['get', 'color'],
+                    'line-width': 3, 'line-dasharray': [1, 2.5], 'line-opacity': 0.8
+                }
+            });
+
+            // 特效層 3: 路線實體核心層
+            map.addLayer({
+                id: 'route-core', type: 'line', source: 'route-source',
+                layout: { 'line-join': 'round', 'line-cap': 'round' },
+                paint: { 'line-color': '#ffffff', 'line-width': 1.5, 'line-opacity': 1 }
+            });
+
+            // 飛機圖標層 (取代原本的圓點)
+            map.addLayer({
+                id: 'point-icon', type: 'symbol', source: 'point-source',
+                layout: {
+                    'icon-image': 'plane-icon',
+                    'icon-size': 0.8,
+                    'icon-rotate': ['get', 'bearing'], // 動態抓取屬性中的角度
+                    'icon-rotation-alignment': 'map',  // 貼合地圖平面
+                    'icon-allow-overlap': true
+                }
+            });
+
+            // 零死角自動播放 (預留 500ms 讓地圖完全渲染)
+            setTimeout(() => { startSequence(); }, 500);
+        });
+
+        // --- 待機巡航系統 ---
+        function startAmbientDrift() {
+            const time = performance.now() / 1000;
+            const currentBearing = map.getBearing();
+            const dynamicPitch = 55 + Math.sin(time * 0.4) * 5; 
+            
+            map.jumpTo({ bearing: currentBearing - 0.08, pitch: dynamicPitch });
+            ambientReq = requestAnimationFrame(startAmbientDrift);
+        }
+
+        function addMinimalMarker(coord, text, color) {
+            const container = document.createElement('div');
+            container.className = 'pulse-marker-container';
+            container.innerHTML = `<div class="pulse-dot" style="color: ${color}"></div><div class="marker-label">${text}</div>`;
+            new maplibregl.Marker({ element: container, anchor: 'center' }).setLngLat(coord).addTo(map);
+        }
+
+        // === 3. 非同步動畫控制 ===
+        function generateArc(start, end, steps) {
+            const line = turf.greatCircle(start, end);
+            const distance = turf.length(line);
+            const arcCoords = [];
+            for (let i = 0; i <= steps; i++) {
+                arcCoords.push(turf.along(line, (i / steps) * distance).geometry.coordinates);
+            }
+            return arcCoords;
+        }
+
+        function flyToAsync(options) {
+            return new Promise(resolve => {
+                map.flyTo(options); map.once('moveend', resolve);
+            });
+        }
+
+        function waitAsync(ms) { return new Promise(resolve => setTimeout(resolve, ms)); }
+
+        function animatePathAsync(arcCoords, theme) {
+            return new Promise(resolve => {
+                let step = 0; 
+                const totalSteps = arcCoords.length;
+                const currentFeatureIndex = routeGeoJSON.features.length;
+                
+                routeGeoJSON.features.push({
+                    type: 'Feature', properties: { color: theme.color },
+                    geometry: { type: 'LineString', coordinates: [] }
+                });
+
+                function drawFrame() {
+                    if (step >= totalSteps - 1) { resolve(); return; }
+
+                    const currentCoord = arcCoords[step];
+                    const lookaheadCoord = arcCoords[Math.min(step + 5, totalSteps - 1)]; // 往前方看5步抓切線角度
+                    
+                    // 透過 Turf 即時計算飛機的轉向角度 (Bearing)
+                    const planeBearing = turf.bearing(turf.point(currentCoord), turf.point(lookaheadCoord));
+                    
+                    // 更新航線
+                    routeGeoJSON.features[currentFeatureIndex].geometry.coordinates.push(currentCoord);
+                    map.getSource('route-source').setData(routeGeoJSON);
+                    
+                    // 更新飛機位置與旋轉角度
+                    pointGeoJSON.features[0].geometry.coordinates = currentCoord;
+                    pointGeoJSON.features[0].properties.bearing = planeBearing;
+                    map.getSource('point-source').setData(pointGeoJSON);
+
+                    const progress = step / totalSteps;
+                    const dynamicPitch = 60 - (progress * 10); 
+                    const dynamicZoom = 7.5 - (Math.sin(progress * Math.PI) * 0.3);
+
+                    map.jumpTo({ 
+                        center: currentCoord,
+                        zoom: dynamicZoom,
+                        bearing: planeBearing - 15, // 相機角度稍偏側邊，創造追拍感
+                        pitch: dynamicPitch
+                    });
+
+                    step++;
+                    animationReq = requestAnimationFrame(drawFrame);
+                }
+                drawFrame();
+            });
+        }
+
+        // === 4. 主控電影流程 (全自動無縫) ===
+        async function startSequence() {
+            if (ambientReq) { cancelAnimationFrame(ambientReq); ambientReq = null; }
+            if (animationReq) cancelAnimationFrame(animationReq);
+
+            // 當追蹤開始時，提亮畫面準備啟程
+            document.querySelector('.maplibregl-canvas').style.filter = "contrast(1.2) saturate(1.2) sepia(0.2) hue-rotate(-5deg) brightness(1.1)";
+
+            try {
+                // 1. 鎖定起始點，帶入雜誌標題
+                updateEditorial("TAIWAN", "PROLOGUE", "PREPARING FOR DEPARTURE");
+                await flyToAsync({ center: LOCATIONS.KHH, zoom: 7.5, pitch: 60, bearing: -30, duration: 2500, essential: true });
+                
+                // 2. 第一段航線
+                updateEditorial("HONG KONG", THEMES.FLIGHT.subtitle, THEMES.FLIGHT.desc);
+                await animatePathAsync(generateArc(LOCATIONS.KHH, LOCATIONS.HKG, 350), THEMES.FLIGHT);
+
+                await waitAsync(600);
+
+                // 3. 第二段航線
+                updateEditorial("NANSHA", THEMES.SHIP.subtitle, THEMES.SHIP.desc);
+                await animatePathAsync(generateArc(LOCATIONS.HKG, LOCATIONS.NAN, 200), THEMES.SHIP);
+
+                // 4. 任務結束拉遠，恢復靜謐色調
+                updateEditorial("JOURNEY", "EPILOGUE", "ARRIVED SAFELY");
+                document.querySelector('.maplibregl-canvas').style.filter = "contrast(1.2) saturate(1.1) sepia(0.3) hue-rotate(-5deg) brightness(0.9)";
+                await flyToAsync({ center: LOCATIONS.HKG, zoom: 6.5, pitch: 45, bearing: 0, duration: 3500 });
+
+                startAmbientDrift();
+
+            } catch (e) {
+                console.error(e);
+            }
+        }
+    </script>
+</body>
+</html>
